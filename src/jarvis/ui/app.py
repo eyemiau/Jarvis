@@ -5,6 +5,7 @@ from pathlib import Path
 from PySide6.QtCore import Property, QObject, Qt, QUrl, Signal, Slot
 from PySide6.QtQml import QQmlApplicationEngine
 from PySide6.QtWidgets import QApplication, QMenu, QStyle, QSystemTrayIcon
+from shiboken6 import delete
 
 from jarvis.platform.windows import SyntheticEvent, WindowsMessageLoop
 
@@ -64,6 +65,9 @@ class SpikeWindow:
         window.raise_()
         window.requestActivate()
 
+    def dispose(self) -> None:
+        delete(self.engine)
+
 
 def run() -> int:
     app = QApplication([sys.argv[0]])
@@ -103,4 +107,7 @@ def run() -> int:
         except (OSError, RuntimeError, TimeoutError) as error:
             print(f"JARVIS: {error}", file=sys.stderr)
             status = 1
+        finally:
+            # QML bindings need the bridge until the engine destroys its root objects.
+            window.dispose()
     return status

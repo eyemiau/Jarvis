@@ -58,12 +58,17 @@ def test_qml_loads_from_another_directory_and_exchanges_signals(
         assert not list(tmp_path.iterdir())
     finally:
         bridge.loop.stop()
+        window.dispose()
 
 
 def test_qml_loading_error_is_reported(qt_app, tmp_path):
-    window = spike.SpikeWindow(spike.SpikeBridge(), tmp_path / "missing.qml")
-    with pytest.raises(RuntimeError, match=r"Could not load QML:.*missing\.qml"):
-        window.show()
+    bridge = spike.SpikeBridge()
+    window = spike.SpikeWindow(bridge, tmp_path / "missing.qml")
+    try:
+        with pytest.raises(RuntimeError, match=r"Could not load QML:.*missing\.qml"):
+            window.show()
+    finally:
+        window.dispose()
 
 
 def test_tray_unavailable_exits_safely(tmp_path):
@@ -87,17 +92,27 @@ def test_native_tray_lifecycle(tmp_path, exit_with_window_open):
         import threading
         import traceback
 
-        from PySide6.QtCore import QTimer
+        from PySide6.QtCore import QTimer, qInstallMessageHandler
         from PySide6.QtWidgets import QApplication, QSystemTrayIcon
+        from shiboken6 import isValid
 
         from jarvis.ui import app as spike
 
         original = spike.SpikeWindow
         states = []
+        engines = []
+        roots = []
+
+        def report_qt_message(_mode, _context, message):
+            print(message, file=sys.stderr, flush=True)
+
+        qInstallMessageHandler(report_qt_message)
 
         class ObservedWindow(original):
             def __init__(self, bridge):
                 super().__init__(bridge)
+                # Keep the wrapper alive to check shutdown is independent of Python GC.
+                engines.append(self.engine)
                 QTimer.singleShot(0, self.exercise)
 
             def exercise(self):
@@ -108,6 +123,7 @@ def test_native_tray_lifecycle(tmp_path, exit_with_window_open):
                     open_action, exit_action = tray.contextMenu().actions()
                     open_action.trigger()
                     root = self.engine.rootObjects()[0]
+                    roots.append(root)
                     assert root.isVisible()
                     root.close()
                     assert not root.isVisible() and tray.isVisible()
@@ -116,7 +132,7 @@ def test_native_tray_lifecycle(tmp_path, exit_with_window_open):
                     if sys.argv[1] == "hidden":
                         root.close()
                     states.append("passed")
-                    exit_action.trigger()
+                    QTimer.singleShot(0, exit_action.trigger)
                 except Exception:
                     traceback.print_exc()
                     app.exit(3)
@@ -125,6 +141,8 @@ def test_native_tray_lifecycle(tmp_path, exit_with_window_open):
         status = spike.run()
         assert status == 0 and states == ["passed"]
         assert all(t.name != "jarvis-windows-spike" for t in threading.enumerate())
+        assert not isValid(engines[0]), "QML engine survived UI shutdown"
+        assert not isValid(roots[0]), "QML root survived UI shutdown"
         """)
     result = subprocess.run(
         [sys.executable, "-c", script, "open" if exit_with_window_open else "hidden"],
@@ -135,4 +153,5 @@ def test_native_tray_lifecycle(tmp_path, exit_with_window_open):
         timeout=15,
     )
     assert result.returncode == 0, result.stderr
+    assert "TypeError" not in result.stderr, result.stderr
     assert not list(tmp_path.iterdir())
