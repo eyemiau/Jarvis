@@ -37,5 +37,10 @@
 - M2: Ollama model(s), unload behavior, typed proposal format, explicit chosen-window analysis, prompt injection testing.
 - Later: browser domain analytics, export formats and advanced retention, packaging, final name/icons/font/palette, actual INCY reference screens, localization, detailed visual mockups.
 
+## M0.1-02 experiment
+
+- A dedicated Windows thread reads its own message queue with blocking `GetMessageW`. On native Windows, synthetic messages reached the Qt UI via queued signals, and an explicit stop woke and joined the thread. Real activity notifications remain gated on M0.1-04.
+- Two native spike processes reached the tray concurrently. Single-instance enforcement per profile remains open and must be checked before use with persistent storage.
+
 ## Change procedure
 Codex proposes: problem, affected requirements/ADRs, options and consequences, test impact. Owner explicitly approves before changing a requirement or architectural boundary. Update relevant docs and log new ADR; do not silently rewrite spec to justify implemented behavior. Implementation details inside approved boundaries can be decided and documented by Codex. Actual observations/test results go to PROGRESS.md, not mislabelled Accepted decisions.

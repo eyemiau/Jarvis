@@ -22,6 +22,7 @@ environments = ["sys_platform == 'win32'"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+markers = ["windows: requires native Windows"]
 
 [tool.ruff]
 target-version = "py314"
