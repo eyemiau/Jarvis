@@ -10,7 +10,7 @@
 | M0.1-03 | Storage and state | Temporary DB, migrations, Single Writer, WAL, runtime checkpoint, fake clock, проверка транзакций, gap/restart. Не подключать реальный мониторинг. |
 | M0.1-04 | Consent and privacy gate | First-run settings, opt-in, pause/resume, exclusions, видимый статус, защита очередей/логов; fake adapter tests. Сбор реальных данных заблокирован до выполнения этой задачи. |
 | M0.1-05 | Interval engine | Raw allowed observations → интервалы, события + polling, 15s checkpoint, закрытие/gap, clock tests. Fake adapter сначала. Не классифицировать заранее. |
-| M0.1-06 | Native tracker wiring | Windows adapters, три основных потока, bounded queue, tray и controls, natively opt-in, shutdown. После M0.1-04 провести нативные проверки foreground/input/lifecycle с явным согласием и фильтрацией. Проверить отсутствие перекрытий и записи исключений, lock/sleep, пропуск, restart. |
+| M0.1-06 | Native tracker wiring | Windows adapters, три основных потока, bounded queue, tray и controls, natively opt-in, shutdown. Перед подключением реального мониторинга обеспечить один экземпляр приложения на локальный профиль (ADR-13). После M0.1-04 провести нативные проверки foreground/input/lifecycle с явным согласием и фильтрацией. Проверить отсутствие перекрытий и записи исключений, lock/sleep, пропуск, restart. |
 | M0.1-07 | Acceptance | Все M0.1 тесты, проверка человеком, smoke test Windows, ресурсный baseline, обновление документов. Остановиться перед M0.2 до согласия. |
 
 Gate: реальная история записывается только с согласия, pause/exclusions действуют до записи, tracker работает при закрытом окне, база переживает перезапуск, gap не выдуман. Начальное восстановление истории, не финальный recovery сессий.

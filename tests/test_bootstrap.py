@@ -14,3 +14,4 @@ def test_module_starts_and_exits(tmp_path):
 
     assert result.stdout == "JARVIS bootstrap ready.\n"
     assert result.stderr == ""
+    assert not list(tmp_path.iterdir())

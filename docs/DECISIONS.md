@@ -15,6 +15,8 @@
 - ADR-10: M0 split .1 Foundation/.2 Analytics/.3 Control & Reliability; M1 full MVP, M2 optional Ollama. Basic privacy BEFORE collection, moved to M0.1 to resolve prior inconsistency. No voice/Spotify/Ollama before current milestone.
 - ADR-11: Codex builds within specs, owner confirms architecture/product/safety changes and milestone acceptance. Tests and docs as persistent context.
 - ADR-12: activity intervals are half-open `[start, end)`.
+- ADR-13: enforce single instance per local profile before connecting real monitoring. The enforcement mechanism is open and outside M0.1-03.
+- ADR-14: when activity intervals are introduced, the Core writer must commit each checkpoint and the corresponding interval changes in one SQLite transaction. After a process crash, recovery sees either the previous committed pair or the new pair. Test both crash boundaries on a temporary database.
 
 ## Proposed / working defaults (not experimental results)
 - P01: polling 5s within 2–5s, checkpoint 15s + events; validate accuracy/resource cost.
@@ -22,7 +24,7 @@
 - P03: local app data path `%LOCALAPPDATA%/JARVIS`, one app instance per profile, timestamps UTC + monotonic duration. Confirm lifecycle mechanics during M0.1.
 - P05: title capture opt-in (default off), omit excluded-app identifying detail, possibly sanitized generic coverage gap subject to privacy settings. No persistent record during pause. This is stricter privacy interpretation than earlier draft; confirm before collecting real data.
 - P06: daily backups at idle; 7 daily copies, sanitized system logs 7–30 days as candidates, user controls deletion and restore. Retention/delete policy approve before M0.3 release.
-- P07: SQLite durability candidate FULL; native patched runtime/WAL test. Exact dependency versions after bootstrap.
+- P07: SQLite WAL uses `synchronous=FULL` as the starting configuration in M0.1-03. Evaluate its performance during tracker integration.
 - P08: performance targets CPU ≤0.5%, RAM ≤200 MB, no AI VRAM with AI off, panel ≤200 ms, report ≤500 ms. Not measured. Test methodology from TESTING.md.
 - P09: proposed task IDs and repository file layout. Not code already created.
 - P10: Exit JARVIS independently of system shutdown — ask close or leave for recovery; specific UX open until M0.3.
@@ -40,7 +42,7 @@
 ## M0.1-02 experiment
 
 - A dedicated Windows thread reads its own message queue with blocking `GetMessageW`. On native Windows, synthetic messages reached the Qt UI via queued signals, and an explicit stop woke and joined the thread. Real activity notifications remain gated on M0.1-04.
-- Two native spike processes reached the tray concurrently. Single-instance enforcement per profile remains open and must be checked before use with persistent storage.
+- Two native spike processes reached the tray concurrently. Verify enforcement before enabling persistent storage for the live tracker, in line with ADR-13.
 
 ## Change procedure
 Codex proposes: problem, affected requirements/ADRs, options and consequences, test impact. Owner explicitly approves before changing a requirement or architectural boundary. Update relevant docs and log new ADR; do not silently rewrite spec to justify implemented behavior. Implementation details inside approved boundaries can be decided and documented by Codex. Actual observations/test results go to PROGRESS.md, not mislabelled Accepted decisions.
