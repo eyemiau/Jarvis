@@ -36,7 +36,7 @@ def test_initial_migration_and_reopen_from_another_directory(tmp_path, monkeypat
     with DatabaseWriter(path) as writer:
         assert writer.read_state().run_id == started.run_id
     with closing(sqlite3.connect(path)) as connection:
-        assert connection.execute("PRAGMA user_version").fetchone() == (1,)
+        assert connection.execute("PRAGMA user_version").fetchone() == (2,)
         assert connection.execute("PRAGMA application_id").fetchone() == (
             migrations.APPLICATION_ID,
         )
@@ -59,7 +59,7 @@ def test_rejected_schema_does_not_change_database(tmp_path):
     for version, message in (
         (0, "Unrecognized unversioned"),
         (1, "does not belong to JARVIS"),
-        (2, "Unsupported SQLite schema version"),
+        (3, "Unsupported SQLite schema version"),
     ):
         with closing(sqlite3.connect(path, autocommit=True)) as connection:
             connection.execute(f"PRAGMA user_version = {version}")

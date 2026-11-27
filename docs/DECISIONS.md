@@ -18,6 +18,8 @@
 - ADR-13: enforce single instance per local profile before connecting real monitoring. The enforcement mechanism is open and outside M0.1-03.
 - ADR-14: when activity intervals are introduced, the Core writer must commit each checkpoint and the corresponding interval changes in one SQLite transaction. After a process crash, recovery sees either the previous committed pair or the new pair. Test both crash boundaries on a temporary database.
 
+- ADR-15: consent and monitoring activation are separate actions. Persist consent, application exclusions and private mode. Monitoring starts off on every launch. Leaving private mode requires an explicit command to resume monitoring. Revoking consent also clears title permission. Granting consent again requires a separate opt-in to capture titles. Pause and private mode preserve permissions. Application exclusions survive all these transitions. Automatic resume is deferred.
+
 ## Proposed / working defaults (not experimental results)
 - P01: polling 5s within 2–5s, checkpoint 15s + events; validate accuracy/resource cost.
 - P02: first no-input tier 10min within agreed 10–15 range; long review 30min. Defaults/settings validate M0.2.

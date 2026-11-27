@@ -1,3 +1,4 @@
+import json
 import sqlite3
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -9,6 +10,7 @@ from uuid import uuid4
 
 from jarvis.storage.migrations import apply_migrations
 from jarvis.storage.runtime_state import Checkpoint, RunStart, RuntimeState, as_utc
+from jarvis.tracking.privacy import Policy, application_id
 
 
 class StorageError(RuntimeError):
@@ -94,6 +96,62 @@ class DatabaseWriter:
             except ValueError:
                 raise StorageError("Invalid SQLite checkpoint timestamp") from None
         return RuntimeState(run_id, bool(clean_exit), checkpoint)
+
+    def open_privacy(self, token: str) -> tuple[Policy, bool]:
+        """Arm the durable guard before any stored grant can be used."""
+        with self._transaction() as connection:
+            row = connection.execute(
+                "SELECT consent, private, titles, exclusions, guard_token "
+                "FROM privacy_settings WHERE singleton = 1"
+            ).fetchone()
+            if row is None or any(value not in (0, 1) for value in row[:3]):
+                raise StorageError("Invalid privacy settings")
+            try:
+                rules = json.loads(row[3])
+                if not isinstance(rules, list) or any(
+                    application_id(r) != r for r in rules
+                ):
+                    raise ValueError
+            except ValueError, TypeError, RecursionError:
+                raise StorageError("Invalid privacy exclusions") from None
+            recovered = row[4] is not None
+            policy = Policy(
+                bool(row[0]) and not recovered,
+                bool(row[1]) or recovered,
+                bool(row[2]) and not recovered,
+                frozenset(rules),
+            )
+            connection.execute(
+                "UPDATE privacy_settings SET consent=?, private=?, titles=?, guard_token=? "
+                "WHERE singleton=1",
+                (policy.consent, policy.private, policy.titles, token),
+            )
+        return policy, recovered
+
+    def save_privacy(self, token: str, policy: Policy) -> None:
+        with self._transaction() as connection:
+            updated = connection.execute(
+                "UPDATE privacy_settings SET consent=?, private=?, titles=?, exclusions=? "
+                "WHERE singleton=1 AND guard_token=?",
+                (
+                    policy.consent,
+                    policy.private,
+                    policy.titles,
+                    json.dumps(sorted(policy.exclusions)),
+                    token,
+                ),
+            )
+            if updated.rowcount != 1:
+                raise StaleWriteError("Privacy settings ownership changed")
+
+    def finish_privacy(self, token: str) -> None:
+        with self._transaction() as connection:
+            updated = connection.execute(
+                "UPDATE privacy_settings SET guard_token=NULL WHERE singleton=1 AND guard_token=?",
+                (token,),
+            )
+            if updated.rowcount != 1:
+                raise StaleWriteError("Privacy settings ownership changed")
 
     def begin_run(self) -> RunStart:
         run_id = uuid4().hex
