@@ -2,7 +2,11 @@ from importlib.resources import files
 from sqlite3 import Connection
 
 APPLICATION_ID = 0x4A525653
-MIGRATIONS = ("0001_runtime_state.sql", "0002_privacy.sql")
+MIGRATIONS = (
+    "0001_runtime_state.sql",
+    "0002_privacy.sql",
+    "0003_activity_intervals.sql",
+)
 
 
 class IncompatibleSchemaError(RuntimeError):

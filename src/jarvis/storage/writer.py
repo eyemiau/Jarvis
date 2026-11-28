@@ -10,6 +10,7 @@ from uuid import uuid4
 
 from jarvis.storage.migrations import apply_migrations
 from jarvis.storage.runtime_state import Checkpoint, RunStart, RuntimeState, as_utc
+from jarvis.tracking.intervals import Interval
 from jarvis.tracking.privacy import Policy, application_id
 
 
@@ -35,9 +36,17 @@ class DatabaseWriter:
         self._connection: sqlite3.Connection | None = None
         if type(busy_timeout_ms) is not int or not 0 <= busy_timeout_ms <= 2**31 - 1:
             raise ValueError("Invalid SQLite busy timeout")
+        self._path = path.resolve()
+        self._timeout_ms = busy_timeout_ms
+        self.reopen()
+
+    def reopen(self) -> None:
+        self._check_owner()
+        if self._connection is not None:
+            raise StorageError("Writer is already open")
         try:
             connection = sqlite3.connect(
-                path.resolve(), autocommit=True, timeout=busy_timeout_ms / 1000
+                self._path, autocommit=True, timeout=self._timeout_ms / 1000
             )
             self._connection = connection
             connection.execute("PRAGMA foreign_keys = ON")
@@ -166,7 +175,9 @@ class DatabaseWriter:
             )
         return RunStart(run_id, previous)
 
-    def save_checkpoint(self, checkpoint: Checkpoint) -> None:
+    def save_checkpoint(
+        self, checkpoint: Checkpoint, intervals: tuple[Interval, ...] = ()
+    ) -> None:
         # The caller assigns the sequence when observing the event, before dispatch.
         if type(checkpoint.sequence) is not int or not 0 <= checkpoint.sequence < 2**63:
             raise ValueError("Invalid checkpoint sequence")
@@ -192,6 +203,79 @@ class DatabaseWriter:
             )
             if updated.rowcount != 1:
                 raise StaleWriteError("Checkpoint rejected for stale run or sequence")
+            for interval in intervals:
+                if (
+                    interval.start_sequence >= checkpoint.sequence
+                    or interval.end > checkpoint.observed_at
+                ):
+                    raise StorageError("Interval exceeds checkpoint")
+                # In an ordered, disjoint history only the last start before end
+                # can overlap. Exclude the row being extended by this batch.
+                neighbour = connection.execute(
+                    """SELECT end_utc FROM activity_intervals WHERE start_utc < ?
+                       AND (run_id, start_sequence) <> (?, ?)
+                       ORDER BY start_utc DESC LIMIT 1""",
+                    (
+                        as_utc(interval.end).isoformat(timespec="microseconds"),
+                        checkpoint.run_id,
+                        interval.start_sequence,
+                    ),
+                ).fetchone()
+                if neighbour and neighbour[0] > as_utc(interval.start).isoformat(
+                    timespec="microseconds"
+                ):
+                    raise StorageError("Overlapping foreground intervals")
+                updated = connection.execute(
+                    """
+                    INSERT INTO activity_intervals
+                    (run_id, start_sequence, app_id, start_utc, end_utc, duration_us,
+                     origin, original_origin, boundary_source) VALUES (?,?,?,?,?,?,?,?,?)
+                    ON CONFLICT(run_id,start_sequence) DO UPDATE SET
+                        end_utc=excluded.end_utc, duration_us=excluded.duration_us
+                    WHERE app_id=excluded.app_id AND start_utc=excluded.start_utc
+                      AND origin=excluded.origin AND boundary_source=excluded.boundary_source
+                      AND end_utc<=excluded.end_utc AND duration_us<=excluded.duration_us
+                    """,
+                    (checkpoint.run_id, *self._interval_values(interval)),
+                )
+                if updated.rowcount != 1:
+                    raise StaleWriteError("Conflicting interval extension")
+
+    @staticmethod
+    def _interval_values(interval: Interval) -> tuple:
+        return (
+            interval.start_sequence,
+            interval.app_id,
+            as_utc(interval.start).isoformat(timespec="microseconds"),
+            as_utc(interval.end).isoformat(timespec="microseconds"),
+            interval.duration_us,
+            interval.origin,
+            interval.origin,
+            interval.boundary_source,
+        )
+
+    def batch_committed(
+        self, checkpoint: Checkpoint, intervals: tuple[Interval, ...]
+    ) -> bool:
+        """Verify the actual pair on a reopened connection after a lost acknowledgement."""
+        with self._transaction() as connection:
+            state = self.read_state()
+            if (
+                state is None
+                or state.run_id != checkpoint.run_id
+                or state.checkpoint != checkpoint
+            ):
+                return False
+            for interval in intervals:
+                row = connection.execute(
+                    """SELECT start_sequence, app_id, start_utc, end_utc, duration_us,
+                              origin, original_origin, boundary_source FROM activity_intervals
+                       WHERE run_id=? AND start_sequence=?""",
+                    (checkpoint.run_id, interval.start_sequence),
+                ).fetchone()
+                if row != self._interval_values(interval):
+                    raise StorageError("Stored interval does not match its checkpoint")
+            return True
 
     def mark_clean_exit(self, run_id: str) -> None:
         with self._transaction() as connection:

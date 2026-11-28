@@ -4,6 +4,8 @@ from dataclasses import dataclass, replace
 from threading import Lock
 from typing import Protocol
 
+from jarvis.tracking.capture import BoundarySource, Capture, CaptureSequence
+
 
 def application_id(value: str) -> str:
     if not isinstance(value, str) or not value.isprintable():
@@ -43,6 +45,7 @@ class Adapter(Protocol):
 class IdentifiedWindow:
     generation: int
     ref: WindowRef
+    capture: Capture | None = None
 
 
 @dataclass(frozen=True)
@@ -50,6 +53,7 @@ class Observation:
     generation: int
     app_id: str
     title: str | None
+    capture: Capture | None = None
 
 
 class PrivacyGate:
@@ -60,27 +64,50 @@ class PrivacyGate:
         self._generation = 0
         self._policy = Policy()
         self._enabled = False
+        self._suspended = False
         self._queue: deque[Observation] = deque(maxlen=32)
 
     def configure(self, policy: Policy, enabled: bool) -> None:
         with self._lock:
-            self._generation += 1
+            self._invalidate()
             self._policy = policy
             self._enabled = enabled and policy.consent and not policy.private
-            self._queue.clear()
 
     def begin(self) -> int | None:
         with self._lock:
-            return self._generation if self._enabled else None
+            return self._generation if self._enabled and not self._suspended else None
 
-    def identify(self, generation: int, adapter: Adapter) -> IdentifiedWindow | None:
+    def set_suspended(self, suspended: bool) -> None:
+        with self._lock:
+            if self._suspended != suspended:
+                self._suspended = suspended
+                self._invalidate()
+
+    def interrupt(self, generation: int) -> None:
+        """Out-of-band loss barrier, including observations still in flight."""
+        with self._lock:
+            if self._valid(generation):
+                self._invalidate()
+
+    def _invalidate(self) -> None:
+        self._generation += 1
+        self._queue.clear()
+
+    def identify(
+        self,
+        generation: int,
+        adapter: Adapter,
+        captures: CaptureSequence | None = None,
+        source: BoundarySource = BoundarySource.POLL,
+    ) -> IdentifiedWindow | None:
         with self._lock:
             if not self._valid(generation):
                 return None
+            capture = captures.take(source) if captures is not None else None
             ref = adapter.foreground()
             if ref is None or self._allowed_id(ref.app_id) is None:
                 return None
-            return IdentifiedWindow(generation, ref)
+            return IdentifiedWindow(generation, ref, capture)
 
     def observe(self, window: IdentifiedWindow, adapter: Adapter) -> Observation | None:
         with self._lock:
@@ -96,18 +123,19 @@ class PrivacyGate:
                 title = adapter.title_for(ref)
                 if title is None:
                     return None
-            return Observation(window.generation, app_id, title)
+            return Observation(window.generation, app_id, title, window.capture)
 
     def publish(self, observation: Observation) -> bool:
         with self._lock:
-            if (
-                not self._valid(observation.generation)
-                or (observation.title is not None and not self._policy.titles)
-                or len(self._queue) == self._queue.maxlen
+            if not self._valid(observation.generation) or (
+                observation.title is not None and not self._policy.titles
             ):
                 return False
             app_id = self._allowed_id(observation.app_id)
             if app_id is None:
+                return False
+            if len(self._queue) == self._queue.maxlen:
+                self._invalidate()
                 return False
             self._queue.append(replace(observation, app_id=app_id))
             return True
@@ -124,7 +152,7 @@ class PrivacyGate:
             return True
 
     def _valid(self, generation: int) -> bool:
-        return self._enabled and self._generation == generation
+        return self._enabled and not self._suspended and self._generation == generation
 
     def _allowed_id(self, value: str) -> str | None:
         try:

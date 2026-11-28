@@ -1,3 +1,4 @@
+from jarvis.tracking.capture import BoundarySource, CaptureSequence
 from jarvis.tracking.privacy import Adapter, PrivacyGate, WindowRef
 
 
@@ -19,16 +20,28 @@ class SyntheticAdapter:
 
 
 class ActivityCollector:
-    def __init__(self, gate: PrivacyGate, adapter: Adapter) -> None:
+    def __init__(
+        self,
+        gate: PrivacyGate,
+        adapter: Adapter,
+        captures: CaptureSequence | None = None,
+    ) -> None:
         self.gate = gate
         self.adapter = adapter
+        self.captures = captures
 
-    def sample(self) -> bool:
+    def sample(self, source: BoundarySource = BoundarySource.POLL) -> bool:
         generation = self.gate.begin()
         if generation is None:
             return False
-        window = self.gate.identify(generation, self.adapter)
-        if window is None:
+        try:
+            window = self.gate.identify(generation, self.adapter, self.captures, source)
+            event = (
+                self.gate.observe(window, self.adapter) if window is not None else None
+            )
+        except OSError:
+            event = None
+        if event is None:
+            self.gate.interrupt(generation)
             return False
-        event = self.gate.observe(window, self.adapter)
-        return event is not None and self.gate.publish(event)
+        return self.gate.publish(event)
